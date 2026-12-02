@@ -48,7 +48,6 @@ type GeminiRequest = {
   systemInstruction: { parts: [{ text: string }] };
   contents: [{ role: string; parts: [{ text: string }] }];
 };
-type EliceRequest = { messages: [{ role: string; content: string }, { role: string; content: string }] };
 // This manual experiment accepts legacy input and the production adapter's
 // computed groups, but must not silently drop or rewrite those groups.
 const groupSchema = z.object({
@@ -68,7 +67,7 @@ const modelInputSchema = explanationInputSchema.omit({ requestId: true }).extend
 
 // Manual evaluation boundary only. The production adapters keep their prompt,
 // API contract and model settings. Never repair or transform a model response.
-export function augmentExplanationRequest<T>(providerName: 'gemini' | 'elice', body: T): T {
+export function augmentExplanationRequest<T>(providerName: 'gemini', body: T): T {
   try {
     const request = structuredClone(body);
     if (providerName === 'gemini') {
@@ -78,13 +77,6 @@ export function augmentExplanationRequest<T>(providerName: 'gemini' | 'elice', b
       const input = modelInputSchema.parse(JSON.parse(gemini.contents[0].parts[0].text));
       gemini.systemInstruction.parts[0].text += `\n${numericEvidenceInstruction}`;
       gemini.contents[0].parts[0].text = JSON.stringify({ ...input, numericEvidence: buildNumericEvidence(input.sourceText, input.candidates) });
-    } else if (providerName === 'elice') {
-      const elice = request as EliceRequest;
-      if (elice.messages.length !== 2 || elice.messages[0].role !== 'system' || typeof elice.messages[0].content !== 'string'
-        || elice.messages[1].role !== 'user') throw new Error();
-      const input = modelInputSchema.parse(JSON.parse(elice.messages[1].content));
-      elice.messages[0].content += `\n${numericEvidenceInstruction}`;
-      elice.messages[1].content = JSON.stringify({ ...input, numericEvidence: buildNumericEvidence(input.sourceText, input.candidates) });
     } else throw new Error();
     return request;
   } catch {

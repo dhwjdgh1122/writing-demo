@@ -27,7 +27,7 @@ if (!args.includes('--live')) {
     startedAt, codeCommit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
     runnerSha256: hash(readFileSync('scripts/evaluate-explanation-criteria.mjs', 'utf8')),
     fixtureSha256: hash(fixture), provider: process.env.LLM_PROVIDER?.trim(),
-    model: (process.env.LLM_PROVIDER?.trim() === 'elice' ? process.env.ELICE_MODEL : process.env.GEMINI_MODEL)?.trim(),
+    model: process.env.GEMINI_MODEL?.trim(),
     promptSha256: hash(explanationInstruction), prompt: explanationInstruction, cases,
     path: 'Loopback HTTP /api/explanations through createApp and configured provider; no browser.',
     notes: 'Fixed candidates, one request per case; no correction generation, retries or model switching. Adapter output is after schema validation and identical-text normalization, before app quote check. Not raw model output. E-06 excluded.',

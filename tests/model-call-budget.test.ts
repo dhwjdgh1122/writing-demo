@@ -14,7 +14,7 @@ function fixture(t: TestContext) {
   const path = join(directory, 'ledger.json');
   return { directory, path, read: () => JSON.parse(readFileSync(path, 'utf8')) };
 }
-const metadata = (phase = 'development') => ({ phase, label: 'stage1-correction-01', provider: 'elice', model: 'gpt-4o-mini' });
+const metadata = (phase = 'development') => ({ phase, label: 'stage1-correction-01', provider: 'gemini', model: 'gemini-test' });
 
 test('reserves persistently before a response and never refunds interrupted or failed attempts', t => {
   const f = fixture(t);
@@ -44,6 +44,33 @@ test('enforces independent 24/84 phase caps and the 108-attempt total without ch
   assert.equal(existsSync(f.path + '.lock'), false);
 });
 
+test('preserves historical Elice calls and counts them toward the budget while allowing only new Gemini reservations', t => {
+  const f = fixture(t);
+  const calls = Array.from({ length: 107 }, (_, index) => ({
+    id: randomUUID(), phase: index < 23 ? 'development' : 'final', label: `historical-${index}`,
+    provider: index % 2 ? 'gemini' : 'elice', model: index % 2 ? 'gemini-test' : 'gpt-4o-mini',
+    reservedAt: '2026-11-21T00:00:00.000Z', status: 'received',
+    finishedAt: '2026-11-21T00:00:01.000Z', httpStatus: 200,
+  }));
+  writeFileSync(f.path, JSON.stringify({ version: 1, limits: MODEL_CALL_LIMITS, calls }));
+  const before = readFileSync(f.path, 'utf8');
+  assert.throws(() => reserveModelCall(f.path, { ...metadata(), provider: 'elice', model: 'gpt-4o-mini' }), /Invalid model-call metadata/);
+  // The final phase is full even though one total-budget slot remains.
+  assert.throws(() => reserveModelCall(f.path, metadata('final')), /budget exhausted/);
+  assert.equal(readFileSync(f.path, 'utf8'), before);
+
+  const id = reserveModelCall(f.path, metadata());
+  finishModelCall(f.path, id, { status: 'received', httpStatus: 200 });
+  assert.deepEqual(f.read().calls.slice(0, 107), calls);
+  assert.equal(f.read().calls[107].provider, 'gemini');
+  assert.equal(f.read().calls[107].status, 'received');
+  assert.equal(f.read().calls.length, 108);
+  const full = readFileSync(f.path, 'utf8');
+  for (const phase of ['development', 'final']) assert.throws(() => reserveModelCall(f.path, metadata(phase)), /budget exhausted/);
+  assert.equal(readFileSync(f.path, 'utf8'), full);
+  assert.equal(existsSync(f.path + '.lock'), false);
+});
+
 test('rejects invalid phase, free text, URL, secret-shaped names and additional metadata before creating files', t => {
   const f = fixture(t);
   for (const input of [null, {}, metadata('other'), { ...metadata(), label: '사용자의 원문을 기록합니다.' },
@@ -65,6 +92,7 @@ test('malformed, altered, duplicated and over-budget ledgers are preserved inste
     JSON.stringify({ ...valid, limits: { ...valid.limits, development: 25 } }),
     JSON.stringify({ ...valid, apiKey: 'do-not-print' }),
     JSON.stringify({ ...valid, calls: [valid.calls[0], valid.calls[0]] }),
+    JSON.stringify({ ...valid, calls: [{ ...valid.calls[0], provider: 'unapproved' }] }),
     JSON.stringify({ ...valid, calls: [{ ...valid.calls[0], status: 'reserved', httpStatus: 200 }] }),
     JSON.stringify({ ...valid, calls: [{ ...valid.calls[0], reservedAt: 'invalid' }] }),
     JSON.stringify({ ...valid, calls: [{ ...valid.calls[0], status: 'failed' }] }),

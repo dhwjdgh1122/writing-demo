@@ -5,7 +5,6 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { createApp } from '../server/app.ts';
 import { createGeminiProvider } from '../server/llm/gemini.ts';
-import { createEliceProvider } from '../server/llm/elice.ts';
 import { explanationInstruction } from '../server/llm/prompt.ts';
 import { explanationInputSchema } from '../shared/contracts.ts';
 import { augmentExplanationRequest, buildNumericEvidence, numericEvidenceInstruction } from './lib/explanation-numeric-evidence.ts';
@@ -22,9 +21,9 @@ for (const id of ['E-03', 'E-01']) {
   if (current.sourceText !== oldCase.sourceText || JSON.stringify(current.candidates) !== JSON.stringify(oldCase.candidates)) throw new Error('Existing control changed.');
 }
 const args = process.argv.slice(2);
-if (args.some(arg => !['--live', '--provider=gemini', '--provider=elice'].includes(arg))
+if (args.some(arg => !['--live', '--provider=gemini'].includes(arg))
   || args.filter(arg => arg.startsWith('--provider=')).length !== 1 || new Set(args).size !== args.length) {
-  throw new Error('Usage: node --import tsx scripts/evaluate-explanation-numeric.mjs --provider=gemini|elice [--live]');
+  throw new Error('Usage: node --import tsx scripts/evaluate-explanation-numeric.mjs --provider=gemini [--live]');
 }
 const providerName = args.find(arg => arg.startsWith('--provider=')).split('=')[1];
 const plan = cases.flatMap((c, index) => (index % 2 ? ['numeric', 'baseline'] : ['baseline', 'numeric'])
@@ -33,7 +32,7 @@ const maxCalls = plan.length;
 const hash = value => createHash('sha256').update(value).digest('hex');
 if (!args.includes('--live')) {
   console.log(JSON.stringify({ dryRun: true, experimentId, provider: providerName, plan, maxCalls,
-    totalPlannedAcrossTwoProviders: 24, inputs: cases.map(c => ({ caseId: c.id, numericEvidence: buildNumericEvidence(c.sourceText, c.candidates) })) }));
+    totalPlannedCalls: 12, inputs: cases.map(c => ({ caseId: c.id, numericEvidence: buildNumericEvidence(c.sourceText, c.candidates) })) }));
 } else {
   mkdirSync('docs/evaluations', { recursive: true });
   // An interrupted or failed run is evidence too. Refuse accidental replay of this frozen experiment.
@@ -41,7 +40,7 @@ if (!args.includes('--live')) {
     const prior = JSON.parse(readFileSync(`docs/evaluations/${name}`, 'utf8'));
     if (prior.experimentId === experimentId) throw new Error('This provider already has a report for the frozen experiment; preserve it instead of retrying.');
   }
-  const plannedModel = providerName === 'gemini' ? 'gemini-3.5-flash-lite' : 'gpt-4o-mini';
+  const plannedModel = 'gemini-3.5-flash-lite';
   let calls = 0;
   let activeRun = null;
   const observedFetch = async (url, options) => {
@@ -49,10 +48,9 @@ if (!args.includes('--live')) {
     const run = activeRun;
     const original = JSON.parse(options.body);
     const body = run.version === 'numeric' ? augmentExplanationRequest(providerName, original) : original;
-    const input = JSON.parse(providerName === 'gemini' ? body.contents[0].parts[0].text : body.messages[1].content);
+    const input = JSON.parse(body.contents[0].parts[0].text);
     run.sentInput = input;
-    run.requestSettings = providerName === 'gemini' ? body.generationConfig
-      : { model: body.model, response_format: body.response_format, n: body.n, stream: body.stream, max_tokens: body.max_tokens };
+    run.requestSettings = body.generationConfig;
     const requestOptions = { ...options, body: JSON.stringify(body) };
     // Persist before handing off to fetch. If the process stops here, delivery
     // and completion are unknown; this is a conservative attempt count.
@@ -72,12 +70,10 @@ if (!args.includes('--live')) {
     if (response.ok) {
       try {
         const envelope = await response.clone().json();
-        run.rawCompletion = providerName === 'gemini'
-          ? { finishReason: envelope.candidates?.[0]?.finishReason,
-            text: envelope.candidates?.[0]?.content?.parts?.filter(p => !p.thought && typeof p.text === 'string').map(p => p.text).join('') ?? null }
-          : { finishReason: envelope.choices?.[0]?.finish_reason, text: envelope.choices?.[0]?.message?.content ?? null };
-        const usage = providerName === 'gemini' ? envelope.usageMetadata : envelope.usage;
-        const keys = providerName === 'gemini' ? ['promptTokenCount','candidatesTokenCount','thoughtsTokenCount','totalTokenCount'] : ['prompt_tokens','completion_tokens','total_tokens'];
+        run.rawCompletion = { finishReason: envelope.candidates?.[0]?.finishReason,
+            text: envelope.candidates?.[0]?.content?.parts?.filter(p => !p.thought && typeof p.text === 'string').map(p => p.text).join('') ?? null };
+        const usage = envelope.usageMetadata;
+        const keys = ['promptTokenCount','candidatesTokenCount','thoughtsTokenCount','totalTokenCount'];
         run.tokenUsage = Object.fromEntries(keys.filter(k => typeof usage?.[k] === 'number').map(k => [k, usage[k]]));
       } catch { run.captureError = 'completion-capture-failed'; }
     }
@@ -86,7 +82,7 @@ if (!args.includes('--live')) {
   };
   const startedAt = new Date().toISOString();
   const files = ['scripts/evaluate-explanation-numeric.mjs', 'scripts/lib/explanation-numeric-evidence.ts', fixturePath,
-    'server/llm/prompt.ts', 'server/llm/gemini.ts', 'server/llm/elice.ts', 'server/llm/parse-explanations.ts',
+    'server/llm/prompt.ts', 'server/llm/gemini.ts', 'server/llm/parse-explanations.ts',
     'server/llm/explanation-check.ts', 'server/app.ts', 'shared/contracts.ts'];
   const report = {
     experimentId, startedAt, codeCommit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
@@ -112,15 +108,13 @@ if (!args.includes('--live')) {
     throw new Error(`Experiment preflight failed: ${code}.`);
   };
   try { loadEnvFile('.env'); } catch { failPreflight('settings-read-failed'); }
-  const model = process.env[providerName === 'gemini' ? 'GEMINI_MODEL' : 'ELICE_MODEL']?.trim();
-  const apiKey = process.env[providerName === 'gemini' ? 'GEMINI_API_KEY' : 'ELICE_API_KEY']?.trim();
-  const baseUrl = process.env.ELICE_BASE_URL?.trim();
-  if (!apiKey || !model || (providerName === 'elice' && !baseUrl)) failPreflight('required-settings-missing');
+  const model = process.env.GEMINI_MODEL?.trim();
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey || !model) failPreflight('required-settings-missing');
   if (model !== plannedModel) failPreflight('configured-model-mismatch');
   let provider;
   try {
-    provider = providerName === 'gemini' ? createGeminiProvider({ apiKey, model }, observedFetch)
-      : createEliceProvider({ apiKey, model, baseUrl }, observedFetch);
+    provider = createGeminiProvider({ apiKey, model }, observedFetch);
   } catch { failPreflight('provider-configuration-invalid'); }
   report.model = model;
   report.state = 'running';
