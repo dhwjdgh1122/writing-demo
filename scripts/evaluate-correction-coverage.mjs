@@ -40,7 +40,7 @@ if (!args.includes('--live')) {
     runnerSha256: hash(readFileSync('scripts/evaluate-correction-coverage.mjs', 'utf8')),
     fixtureSha256: hash(fixture), promptSha256: hash(correctionInstruction), prompt: correctionInstruction,
     provider: process.env.LLM_PROVIDER?.trim(),
-    model: (process.env.LLM_PROVIDER?.trim() === 'elice' ? process.env.ELICE_MODEL : process.env.GEMINI_MODEL)?.trim(),
+    model: process.env.GEMINI_MODEL?.trim(),
     path: 'Loopback HTTP /api/corrections -> configured provider adapter -> API; browser replay is separate.',
     notes: 'Full fixture selected (UTF-16 offsets). Adapter strings are schema-validated model output, not raw provider envelopes. No credentials, headers or provider error bodies. No explanation calls/retries/model switching. Coverage requires manual semantic review; line count is not a completeness score.',
     cases, plannedCaseIds: plan.map(c => c.id), runs: [],

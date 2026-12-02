@@ -8,15 +8,14 @@ import express from 'express';
 import { chromium, expect } from '@playwright/test';
 import { createApp } from '../server/app.ts';
 import { createGeminiProvider } from '../server/llm/gemini.ts';
-import { createEliceProvider } from '../server/llm/elice.ts';
 
 const args = process.argv.slice(2);
 const providerName = args.find(arg => arg.startsWith('--provider='))?.slice(11);
 const outputArg = args.find(arg => arg.startsWith('--output='))?.slice(9);
-if (!['gemini', 'elice'].includes(providerName) || !outputArg || new Set(args).size !== args.length
+if (!['gemini'].includes(providerName) || !outputArg || new Set(args).size !== args.length
   || args.filter(arg => arg.startsWith('--provider=')).length !== 1 || args.filter(arg => arg.startsWith('--output=')).length !== 1
   || args.some(arg => !arg.startsWith('--provider=') && !arg.startsWith('--output=') && arg !== '--live')) {
-  throw new Error('Usage: node --import tsx scripts/check-provider-workflow.mjs --provider=gemini|elice --output=<newdirectory> [--live]');
+  throw new Error('Usage: node --import tsx scripts/check-provider-workflow.mjs --provider=gemini --output=<newdirectory> [--live]');
 }
 const source = '안녕 하세요. 다음주 목요일 오후 3시에 팀 회의를 진행할 예정 입니다.\n참석 가능하신 분들은 수요일 까지 댓글로 알려 주시기바랍니다.\n회의 자료는 미리 읽어보시고, 궁금한점은 따로 적어 주세요.\n참석이 어려우신 분들에게는 회의가 끝난뒤 내용을 공유 하겠습니다.';
 const prefix = '선택하지 않은 앞 문장입니다.\n';
@@ -41,7 +40,7 @@ if (!args.includes('--live')) {
   const clean = value => secrets.reduce((text, secret) => text.split(secret).join('[REDACTED]'), String(value));
   const writeJson = (name, value) => writeFileSync(join(output, name), clean(JSON.stringify(value, null, 2)) + '\n');
   const files = ['scripts/check-provider-workflow.mjs', 'server/app.ts', 'server/llm/prompt.ts', 'server/llm/gemini.ts',
-    'server/llm/elice.ts', 'server/llm/parse-explanations.ts', 'server/llm/explanation-check.ts',
+    'server/llm/parse-explanations.ts', 'server/llm/explanation-check.ts',
     'shared/contracts.ts', 'shared/explanation-changes.ts', 'client/src/App.tsx', 'client/src/state/editor.ts',
     'client/src/components/CorrectionResults.tsx', 'client/src/components/CandidateCard.tsx', 'dist/client/index.html'];
   const report = { experiment: 'issue9-current-provider-workflow', provider: providerName, startedAt: new Date().toISOString(),
@@ -84,11 +83,11 @@ if (!args.includes('--live')) {
     if (fatal || report.modelCalls >= maxCalls) throw new Error('Model call safety limit or stop condition reached.');
     options.signal?.throwIfAborted();
     const body = JSON.parse(options.body);
-    const instruction = providerName === 'gemini' ? body.systemInstruction.parts.map(part => part.text).join('') : body.messages[0].content;
+    const instruction = body.systemInstruction.parts.map(part => part.text).join('');
     const call = { id: report.modelCalls + 1, stage: activeStage, startedAt: new Date().toISOString(), state: 'reserved-before-network',
-      input: JSON.parse(providerName === 'gemini' ? body.contents[0].parts[0].text : body.messages[1].content),
+      input: JSON.parse(body.contents[0].parts[0].text),
       promptSha256: hash(instruction), instruction,
-      settings: providerName === 'gemini' ? body.generationConfig : { model: body.model, response_format: body.response_format, n: body.n, stream: body.stream, max_tokens: body.max_tokens } };
+      settings: body.generationConfig };
     report.modelCalls++; report.calls.push(call); writeJson(`call-${String(call.id).padStart(2, '0')}.json`, call); save();
     const started = Date.now();
     try {
@@ -97,11 +96,11 @@ if (!args.includes('--live')) {
       if (response.ok) {
         try {
           const envelope = await response.clone().json();
-          call.rawCompletion = providerName === 'gemini' ? {
+          call.rawCompletion = {
             text: envelope.candidates?.[0]?.content?.parts?.filter(part => !part.thought).map(part => part.text ?? '').join('') ?? null,
             finishReason: envelope.candidates?.[0]?.finishReason, blockReason: envelope.promptFeedback?.blockReason,
-          } : { text: envelope.choices?.[0]?.message?.content ?? null, finishReason: envelope.choices?.[0]?.finish_reason };
-          const usage = providerName === 'gemini' ? envelope.usageMetadata : envelope.usage;
+          };
+          const usage = envelope.usageMetadata;
           call.usage = Object.fromEntries(Object.entries(usage ?? {}).filter(([, value]) => typeof value === 'number'));
         } catch { call.captureError = 'Successful envelope could not be decoded'; }
       }
@@ -113,12 +112,11 @@ if (!args.includes('--live')) {
     try { loadEnvFile(process.env.MODEL_ENV_FILE || '.env'); }
     catch { throw new Error('Cannot load model environment file.'); }
     for (const [key, value] of Object.entries(process.env)) if (/KEY|TOKEN|SECRET|PASSWORD|BASE_URL/.test(key) && value) secrets.push(value);
-    const model = process.env[providerName === 'gemini' ? 'GEMINI_MODEL' : 'ELICE_MODEL']?.trim();
-    const apiKey = process.env[providerName === 'gemini' ? 'GEMINI_API_KEY' : 'ELICE_API_KEY']?.trim();
+    const model = process.env.GEMINI_MODEL?.trim();
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!model || !apiKey) throw new Error('Required provider settings are missing.');
     report.model = model;
-    const provider = providerName === 'gemini' ? createGeminiProvider({ apiKey, model }, observedFetch)
-      : createEliceProvider({ apiKey, model, baseUrl: process.env.ELICE_BASE_URL?.trim() ?? '' }, observedFetch);
+    const provider = createGeminiProvider({ apiKey, model }, observedFetch);
     const app = express();
     app.use('/api', (req, res, next) => {
       const started = Date.now();

@@ -6,7 +6,7 @@
 
 1. 저장소를 내려받은 뒤 `package.json`이 있는 폴더를 편집기로 열고 그 위치에서 터미널을 연다.
 2. [README](README.md)의 실행 방법에 따라 의존성을 설치하고 실행한다. 확인 환경은 Windows, Node 20.12.2, npm 10.5.0이다. 다른 환경은 실행 결과를 확인해 기록한다.
-3. 실제 AI 호출에는 본인의 사용 가능한 Gemini 무료 등급 설정 또는 엘리스 Serverless 키·모델·URL 설정이 필요하다. `.env.example`과 README를 참고해 `.env`를 로컬에서 설정한다. 엘리스 교육 지원 한도는 별도로 확인한다. 키가 없어도 화면·선택 동작 및 모델 응답을 주입하는 자동 테스트는 확인할 수 있다.
+3. 실제 AI 호출에는 본인의 사용 가능한 Gemini 무료 등급 키·모델 설정이 필요하다. `.env.example`과 README를 참고해 `.env`를 로컬에서 설정한다. 키가 없어도 화면·선택 동작 및 모델 응답을 주입하는 자동 테스트는 확인할 수 있다.
 4. [기획](docs/PRD.md), [기능명세](docs/FEATURE_SPEC.md), [작업 목록](docs/TASKS.md)을 확인한다. 화면 작업은 [화면 설계](docs/DESIGN.md), 서버·연결 작업은 [구조 설계](docs/ARCHITECTURE.md)를 참고한다.
 
 실행 후 [시연 안내](docs/DEMO_GUIDE.md)의 예문과 확인 기준으로 점검하고, 환경·실제 결과·문제가 생긴 조작 순서를 기록한다. 저장된 화면은 이전 실행 기록이며 본인 환경의 성공을 대신하지 않는다.
@@ -93,7 +93,7 @@ git merge origin/main
 
 | 유형 | 사용하는 경우 | 예시 |
 |---|---|---|
-| `feat` | 새 기능 추가 | `feat: 엘리스 모델 연결 및 연결 점검 추가` |
+| `feat` | 새 기능 추가 | `feat: 교정 이력 조회 기능 추가` |
 | `fix` | 잘못된 동작 수정 | `fix: 후보 적용 후 실행 취소 오류 수정` |
 | `docs` | 문서 변경 | `docs: 팀 문서 통합 및 main 검토 규칙 정리` |
 | `refactor` | 동작을 유지하는 코드 구조 개선 | `refactor: 모델 응답 검증 로직 분리` |
@@ -115,7 +115,7 @@ git merge origin/main
 - 화면·선택·적용 흐름 변경: `npm.cmd run test:browser`도 확인한다. 현재 브라우저 테스트는 Microsoft Edge가 필요하며, 실제 모델 대신 테스트 응답을 사용한다.
 - 빌드·실행 구성 변경: `npm.cmd run build`와 필요한 실행 확인을 수행한다.
 - 문서만 변경: 링크·명령·기능 설명이 실제 파일과 맞는지 확인한다.
-- 실제 모델 호출 결과와 테스트용 응답을 구분한다. `scripts/evaluate-explanations.mjs`는 Gemini 실제 평가, `scripts/check-elice.mjs`는 엘리스 실제 연결 점검이다. 사용량이 발생할 수 있으므로 자동 검사에 포함하지 않는다.
+- 실제 모델 호출 결과와 테스트용 응답을 구분한다. `scripts/evaluate-explanations.mjs`는 Gemini 실제 평가, `scripts/check-provider-workflow.mjs`는 Gemini 웹 흐름 점검이다. 사용량이 발생할 수 있으므로 자동 검사에 포함하지 않는다.
 - 기능 동작이 달라지면 관련 명세를 함께 갱신한다. 확인하지 못한 항목은 PR에 미검증으로 남긴다.
 
 ## 작업과 기록 관리

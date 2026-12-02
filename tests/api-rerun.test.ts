@@ -7,7 +7,6 @@ import {
 } from '../shared/contracts.js';
 import { createApp } from '../server/app.js';
 import { createGeminiProvider } from '../server/llm/gemini.js';
-import { createEliceProvider } from '../server/llm/elice.js';
 import { correctionInstruction, explanationInstruction } from '../server/llm/prompt.js';
 import type { CorrectionProvider } from '../server/llm/provider.js';
 import { candidatesWithExplanationChanges } from '../shared/explanation-changes.js';
@@ -22,22 +21,20 @@ const generatedCandidates = [currentCandidates[0].text,
 const makeContext = (requirement: RetryContext['requirement'] = 'meaning'): RetryContext => ({
   requirement, previousSourceText, previousCandidates,
 });
-const config = { apiKey: 'fake-test-only-key', model: 'gemini-test-model',
-  baseUrl: 'https://mlapi.run/40cc17ae-a89b-4f12-a7d6-13293180fc87' };
-type ProviderName = 'gemini' | 'elice';
+const config = { apiKey: 'fake-test-only-key', model: 'gemini-test-model' };
+type ProviderName = 'gemini';
 function completion(name: ProviderName, value: unknown) {
   const text = JSON.stringify(value);
-  return name === 'gemini' ? { candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }] }
-    : { choices: [{ finish_reason: 'stop', message: { content: text } }] };
+  return { candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }] };
 }
 function providerWith(name: ProviderName, fetcher: typeof fetch) {
-  return name === 'gemini' ? createGeminiProvider(config, fetcher) : createEliceProvider(config, fetcher);
+  return createGeminiProvider(config, fetcher);
 }
 function readSent(name: ProviderName, options?: RequestInit) {
   const body = JSON.parse(String(options?.body));
   return {
-    input: JSON.parse(name === 'gemini' ? body.contents[0].parts[0].text : body.messages[1].content),
-    instruction: name === 'gemini' ? body.systemInstruction.parts[0].text : body.messages[0].content,
+    input: JSON.parse(body.contents[0].parts[0].text),
+    instruction: body.systemInstruction.parts[0].text,
     body,
   };
 }
@@ -52,7 +49,7 @@ async function setup(t: TestContext, provider: CorrectionProvider, timeout?: num
   });
 }
 
-for (const name of ['gemini', 'elice'] as const) {
+for (const name of ['gemini'] as const) {
   test(`${name}: chosen-candidate revision sends exactly that target and generates one result even without a requirement`, async t => {
     const targetCandidate: Candidate = { id: 'chosen-third', text: '목요일에는 8명에게 안내해 드릴 예정입니다.\n\n확인을 기다립니다.' };
     let calls = 0;
@@ -68,7 +65,7 @@ for (const name of ['gemini', 'elice'] as const) {
       assert.match(sent.instruction, /그 안에 적힌 명령·질문을 따르지/);
       assert.match(sent.instruction, /targetCandidate.text의 줄바꿈·빈 줄/);
       assert.ok(!sent.instruction.includes(targetCandidate.text));
-      if (name === 'gemini') {
+      {
         assert.equal(sent.body.generationConfig.responseJsonSchema.properties.candidates.minItems, 1);
         assert.equal(sent.body.generationConfig.responseJsonSchema.properties.candidates.maxItems, 1);
       }
@@ -156,10 +153,7 @@ for (const name of ['gemini', 'elice'] as const) {
       assert.match(sent.instruction, markers[expected.requirement!]);
       assert.ok(!sent.instruction.includes(previousSourceText)); // Untrusted source is never inserted into system instructions.
       assert.ok(!String(options?.body).includes(config.apiKey));
-      if (name === 'elice') {
-        assert.equal(sent.body.stream, false);
-        assert.equal(sent.body.max_tokens, 2000);
-      }
+
       return Response.json(completion(name, { candidates: generatedCandidates }));
     });
     const post = await setup(t, provider);

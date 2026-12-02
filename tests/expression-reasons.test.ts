@@ -5,7 +5,6 @@ import { candidatesWithExplanationChanges, explanationChangesMatch, getExplanati
 import { diffExpressions } from '../shared/expression-diff.js';
 import { explanationsSchema, type Candidate, type ChangeExplanation } from '../shared/contracts.js';
 import { createGeminiProvider } from '../server/llm/gemini.js';
-import { createEliceProvider } from '../server/llm/elice.js';
 import { createApp } from '../server/app.js';
 import type { CorrectionProvider } from '../server/llm/provider.js';
 
@@ -65,12 +64,10 @@ test('link matching requires complete unique IDs but never relies on output orde
   assert.equal(explanationsSchema.safeParse([{ candidateId: 'date', explanation: '과거 전체 설명' }]).success, true);
 });
 
-for (const name of ['gemini', 'elice'] as const) {
-  const config = { apiKey: 'test-only-key', model: name === 'gemini' ? 'gemini-test' : 'gpt-4o-mini', baseUrl: 'https://mlapi.run/40cc17ae-a89b-4f12-a7d6-13293180fc87' };
-  const wrap = (value: unknown) => name === 'gemini'
-    ? { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(value) }] } }] }
-    : { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(value) } }] };
-  const provider = (fetcher: typeof fetch) => name === 'gemini' ? createGeminiProvider(config, fetcher) : createEliceProvider(config, fetcher);
+for (const name of ['gemini'] as const) {
+  const config = { apiKey: 'test-only-key', model: 'gemini-test' };
+  const wrap = (value: unknown) => ({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(value) }] } }] });
+  const provider = (fetcher: typeof fetch) => createGeminiProvider(config, fetcher);
 
   test(`${name}: one existing explanation call sends exact groups and accepts reversed reason order`, async () => {
     let calls = 0;
@@ -78,10 +75,10 @@ for (const name of ['gemini', 'elice'] as const) {
     const instance = provider(async (_url, options) => {
       calls++;
       const body = JSON.parse(String(options?.body));
-      const sent = JSON.parse(name === 'gemini' ? body.contents[0].parts[0].text : body.messages[1].content);
+      const sent = JSON.parse(body.contents[0].parts[0].text);
       assert.deepEqual(sent, { sourceText, candidates: candidatesWithExplanationChanges(sourceText, candidates) });
-      if (name === 'elice') assert.equal(body.max_tokens, 2000);
-      const instruction = name === 'gemini' ? body.systemInstruction.parts[0].text : body.messages[0].content;
+
+      const instruction = body.systemInstruction.parts[0].text;
       assert.match(instruction, /changes 필드 전체를 생략/);
       return Response.json(wrap({ explanations: [changed, { candidateId: 'same', explanation: '더 좋음', changes: [] }] }));
     });

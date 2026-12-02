@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildNumericEvidence, augmentExplanationRequest, numericEvidenceInstruction } from '../scripts/lib/explanation-numeric-evidence.js';
 import { createGeminiProvider } from '../server/llm/gemini.js';
-import { createEliceProvider } from '../server/llm/elice.js';
 import { explanationInstruction } from '../server/llm/prompt.js';
 import { ProviderError } from '../server/llm/provider.js';
 import { candidatesWithExplanationChanges } from '../shared/explanation-changes.js';
@@ -56,7 +55,7 @@ test('over-limit evidence is distinct from no difference and is never a partial 
 const sourceText = '목요일에 8명에게 안내합니다.';
 const candidates = [{ id: 'good', text: '목요일에 10명에게 안내합니다.' }, { id: 'bad', text: '목요일에 12명에게 안내합니다.' }];
 
-for (const name of ['gemini', 'elice'] as const) {
+for (const name of ['gemini'] as const) {
   test(`${name}: real adapter with injected offline fetch changes only instruction suffix and numeric input`, async () => {
     let calls = 0;
     const abort = new AbortController().signal;
@@ -69,14 +68,14 @@ for (const name of ['gemini', 'elice'] as const) {
       assert.deepEqual(original, saved);
       assert.equal(options?.signal, abort);
       assert.equal(options?.redirect, 'error');
-      const originalInput = JSON.parse(name === 'gemini' ? original.contents[0].parts[0].text : original.messages[1].content);
+      const originalInput = JSON.parse(original.contents[0].parts[0].text);
       assert.deepEqual(originalInput, { sourceText, candidates: candidatesWithExplanationChanges(sourceText, candidates) });
-      const input = JSON.parse(name === 'gemini' ? augmented.contents[0].parts[0].text : augmented.messages[1].content);
+      const input = JSON.parse(augmented.contents[0].parts[0].text);
       assert.deepEqual(input, { sourceText, candidates: candidatesWithExplanationChanges(sourceText, candidates), numericEvidence: buildNumericEvidence(sourceText, candidates) });
-      const instruction = name === 'gemini' ? augmented.systemInstruction.parts[0].text : augmented.messages[0].content;
+      const instruction = augmented.systemInstruction.parts[0].text;
       assert.equal(instruction, `${explanationInstruction}\n${numericEvidenceInstruction}`);
       const restored = structuredClone(augmented);
-      if (name === 'gemini') {
+      {
         assert.deepEqual(augmented.generationConfig, original.generationConfig);
         assert.deepEqual(augmented.generationConfig.thinkingConfig, { thinkingLevel: 'LOW' });
         assert.equal(augmented.generationConfig.maxOutputTokens, 8192);
@@ -84,14 +83,6 @@ for (const name of ['gemini', 'elice'] as const) {
         assert.deepEqual(augmented.generationConfig.responseJsonSchema.properties.explanations.items.required, ['candidateId', 'explanation']);
         restored.systemInstruction.parts[0].text = original.systemInstruction.parts[0].text;
         restored.contents[0].parts[0].text = original.contents[0].parts[0].text;
-      } else {
-        assert.equal(augmented.model, 'gpt-4o-mini');
-        assert.equal(augmented.max_tokens, 2000);
-        assert.equal(augmented.stream, false);
-        assert.equal(augmented.n, 1);
-        assert.deepEqual(augmented.response_format, { type: 'json_object' });
-        restored.messages[0].content = original.messages[0].content;
-        restored.messages[1].content = original.messages[1].content;
       }
       assert.deepEqual(restored, original); // Every other body field is unchanged.
       assert.throws(() => augmentExplanationRequest(name, augmented), /Unsupported explanation request/);
@@ -99,13 +90,9 @@ for (const name of ['gemini', 'elice'] as const) {
         { candidateId: 'good', explanation: '인원이 8명에서 10명으로 바뀌었습니다.' },
         { candidateId: 'bad', explanation: ' ' },
       ] });
-      return Response.json(name === 'gemini'
-        ? { candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }] }
-        : { choices: [{ finish_reason: 'stop', message: { content: text } }] });
+      return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }] });
     };
-    const provider = name === 'gemini'
-      ? createGeminiProvider({ apiKey: 'test-only-key', model: 'gemini-3.5-flash-lite' }, fetcher)
-      : createEliceProvider({ apiKey: 'test-only-key', model: 'gpt-4o-mini', baseUrl: 'https://mlapi.run/40cc17ae-a89b-4f12-a7d6-13293180fc87' }, fetcher);
+    const provider = createGeminiProvider({ apiKey: 'test-only-key', model: 'gemini-3.5-flash-lite' }, fetcher);
     assert.deepEqual(await provider.generateExplanations!(sourceText, candidates, abort), [
       { candidateId: 'good', explanation: '인원이 8명에서 10명으로 바뀌었습니다.' },
       { candidateId: 'bad', error: 'EXPLANATION_INVALID' },
@@ -119,13 +106,9 @@ for (const name of ['gemini', 'elice'] as const) {
       calls++;
       augmentExplanationRequest(name, JSON.parse(String(options?.body)));
       const text = JSON.stringify({ explanations: [{ candidateId: 'foreign', explanation: '설명' }] });
-      return Response.json(name === 'gemini'
-        ? { candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }] }
-        : { choices: [{ finish_reason: 'stop', message: { content: text } }] });
+      return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }] });
     };
-    const provider = name === 'gemini'
-      ? createGeminiProvider({ apiKey: 'test-only-key', model: 'gemini-3.5-flash-lite' }, fetcher)
-      : createEliceProvider({ apiKey: 'test-only-key', model: 'gpt-4o-mini', baseUrl: 'https://mlapi.run/40cc17ae-a89b-4f12-a7d6-13293180fc87' }, fetcher);
+    const provider = createGeminiProvider({ apiKey: 'test-only-key', model: 'gemini-3.5-flash-lite' }, fetcher);
     await assert.rejects(provider.generateExplanations!(sourceText, candidates, new AbortController().signal),
       error => error instanceof ProviderError && error.kind === 'invalid');
     assert.equal(calls, 1);

@@ -6,7 +6,9 @@ import { resolve } from 'node:path';
 
 export const MODEL_CALL_LIMITS = Object.freeze({ development: 24, final: 84, total: 108 });
 const phases = ['development', 'final'];
-const providers = ['gemini', 'elice'];
+const providers = ['gemini'];
+// Removed providers remain valid in historical records and still consume budget.
+const historicalProviders = ['gemini', 'elice'];
 const statuses = ['reserved', 'received', 'failed'];
 const identifier = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,79}$/;
 const modelIdentifier = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/;
@@ -19,9 +21,9 @@ const validHttpStatus = value => Number.isInteger(value) && value >= 100 && valu
 const validName = (value, expression) => typeof value === 'string' && expression.test(value)
   && !/^(?:sk-|AIza)/.test(value);
 
-function validateReservation(value) {
+function validateReservation(value, allowedProviders = providers) {
   if (!hasOnly(value, ['phase', 'label', 'provider', 'model']) || !phases.includes(value.phase)
-    || !providers.includes(value.provider) || !validName(value.label, identifier)
+    || !allowedProviders.includes(value.provider) || !validName(value.label, identifier)
     || !validName(value.model, modelIdentifier)) {
     throw new Error('Invalid model-call metadata. Use only phase, short identifier label, provider and model; never include text, keys or URLs.');
   }
@@ -40,7 +42,7 @@ function validateLedger(value) {
     if (!hasOnly(call, ['id', 'phase', 'label', 'provider', 'model', 'reservedAt', 'status', 'finishedAt', 'httpStatus'])) {
       throw new Error('Invalid model-call ledger; preserve it for inspection.');
     }
-    validateReservation({ phase: call.phase, label: call.label, provider: call.provider, model: call.model });
+    validateReservation({ phase: call.phase, label: call.label, provider: call.provider, model: call.model }, historicalProviders);
     if (typeof call.id !== 'string' || !uuid.test(call.id) || ids.has(call.id) || !validTime(call.reservedAt)
       || !statuses.includes(call.status)
       || (call.status === 'reserved' ? ('finishedAt' in call || 'httpStatus' in call)
